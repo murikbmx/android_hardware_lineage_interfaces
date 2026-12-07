@@ -9,6 +9,8 @@
 #include "CameraDeviceSession.h"
 
 #include <CameraModule.h>
+#include <condition_variable>
+#include <mutex>
 #include <aidl/android/hardware/camera/common/Status.h>
 #include <aidl/android/hardware/camera/device/BnCameraDevice.h>
 
@@ -89,6 +91,38 @@ class CameraDevice : public BnCameraDevice {
     static Status getAidlStatus(int);
 
     Status initStatus() const;
+
+    // Torch strength emulated through the flash LED sysfs nodes, for camera
+    // HALs that only support on/off. Configured with ro.vendor.camera.torch_strength.*
+    bool mTorchStrengthSupported = false;
+    int32_t mTorchMaxLevel = 1;
+    int32_t mTorchDefaultLevel = 1;
+    int32_t mTorchMaxCurrent = 0;
+    int32_t mTorchLevel = 1;
+    std::string mTorchCurrentNode;
+    std::string mTorchSwitchNode;
+    // Optional kernel node with the torch current the HAL is forced to use
+    std::string mTorchOverrideNode;
+    bool mTorchLiveUpdate = false;
+    mutable Mutex mTorchLock;
+
+    // Smooth current ramp, used when the kernel applies a new torch current
+    // while the torch is on (ro.vendor.camera.torch_strength.live_update).
+    std::mutex mRampLock;
+    std::condition_variable mRampCv;
+    int32_t mRampTarget = 0;
+    int32_t mRampCurrent = 0;
+    int32_t mRampStart = 0;
+    int mRampTick = 0;
+    bool mRampThreadStarted = false;
+
+    void initTorchStrength();
+    bool isTorchOn() const;
+    bool applyTorchStrengthLevel(int32_t level);
+    void rampLoop();
+    int32_t currentForLevel(int32_t level) const;
+    void setTorchOverride(int32_t current);
+    bool writeTorchCurrent(int32_t current);
 };
 
 }  // namespace implementation
